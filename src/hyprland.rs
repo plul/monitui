@@ -53,11 +53,15 @@ pub fn reload() -> Result<(), String> {
 }
 
 pub fn move_workspace(workspace: u32, monitor: &str) -> Result<(), String> {
-    eval(&format!(
+    eval(&workspace_move_lua(workspace, monitor))
+}
+
+pub fn workspace_move_lua(workspace: u32, monitor: &str) -> String {
+    format!(
         "hl.dispatch(hl.dsp.workspace.move({{ workspace = {}, monitor = {} }}))",
         lua_string(&workspace.to_string()),
         lua_string(monitor)
-    ))
+    )
 }
 
 #[cfg(test)]

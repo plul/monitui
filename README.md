@@ -90,8 +90,11 @@ that file. Existing JSON presets still work.
 
 Layouts apply immediately through Lua, including without the include above.
 Disabled outputs remain temporary: they are omitted from `monitors.lua`, and
-Hyprland's normal rules take effect for them on the next reload. Workspace
-assignments move workspaces at runtime rather than adding persistent rules.
+Hyprland's normal rules take effect for them on the next reload. Applying a layout
+moves open workspaces and writes numbered workspace rules to `monitors.lua` so
+closed workspaces land on the assigned output when opened. Reapply a saved preset
+once after upgrading to generate these rules. Remove duplicate numbered rules
+from your Hyprland config and keep any named workspace rules you need.
 
 ### Keybindings
 

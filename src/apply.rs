@@ -41,6 +41,13 @@ fn generate_monitors_lua(monitors: &[MonitorInfo]) -> String {
             continue;
         }
         lines.push(monitor_lua(m));
+        for workspace in &m.workspaces {
+            lines.push(format!(
+                "hl.workspace_rule({{ workspace = {}, monitor = {} }})",
+                hyprland::lua_string(&workspace.to_string()),
+                hyprland::lua_string(&m.name),
+            ));
+        }
     }
 
     lines.push(String::new());
@@ -75,7 +82,12 @@ pub fn apply_monitors(monitors: &[MonitorInfo]) -> Result<(), String> {
 
     for monitor in monitors.iter().filter(|m| !m.disabled) {
         for ws in &monitor.workspaces {
-            hyprland::move_workspace(*ws, &monitor.name)?;
+            // Rules handle unopened workspaces. Check and move in the same
+            // Lua call so a workspace can't disappear between IPC requests.
+            hyprland::eval(&format!(
+                "if hl.get_workspace(\"{ws}\") then {} end",
+                hyprland::workspace_move_lua(*ws, &monitor.name)
+            ))?;
         }
     }
 
@@ -120,12 +132,14 @@ mod tests {
 
     #[test]
     fn monitors_lua_excludes_disabled_monitors() {
-        let monitors = vec![test_monitor("DP-1", false), test_monitor("HDMI-A-1", true)];
+        let mut monitors = vec![test_monitor("DP-1", false), test_monitor("HDMI-A-1", true)];
+        monitors[1].workspaces = vec![3];
 
         let content = generate_monitors_lua(&monitors);
 
         assert!(content.contains("hl.monitor({ output = \"DP-1\", mode = \"preferred\", position = \"0x0\", scale = 1, transform = 0, disabled = false })"));
         assert!(!content.contains("HDMI-A-1"));
+        assert!(!content.contains("hl.workspace_rule"));
     }
 
     #[test]
@@ -137,7 +151,11 @@ mod tests {
         monitor.y = 100;
         monitor.scale = 1.25;
         monitor.transform = 3;
-        let lua = monitor_lua(&monitor);
+        monitor.workspaces = vec![7];
+        let lua = generate_monitors_lua(&[monitor]);
+        assert!(lua.contains(
+            r#"hl.workspace_rule({ workspace = "7", monitor = "desc:Écran \"TV\"\\" })"#
+        ));
         assert!(lua.contains("output = \"desc:Écran \\\"TV\\\"\\\\\""));
         assert!(lua.contains("mode = \"1920x1080@59.95\""));
         assert!(lua.contains("position = \"-1536x100\""));

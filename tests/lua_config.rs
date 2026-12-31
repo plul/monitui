@@ -30,9 +30,21 @@ case "$1" in
     eval)
         if test -f "$MONITUI_TEST_ROOT/fail-eval"; then
             printf 'Lua error: invalid monitor spec\n'
-        else
-            printf 'ok\n'
-        fi ;;
+            exit 0
+        fi
+        # Workspace 2 is closed. Hyprland reports a warning with exit code 0
+        # if a move is dispatched without checking for it first.
+        case "$2" in
+            'if hl.get_workspace("2") then '*" end") printf 'ok\n' ;;
+            *'workspace.move({ workspace = "2",'*) printf 'warning: =[C]:-1: Workspace not found\n' ;;
+            *'workspace.move('*)
+                if test -f "$MONITUI_TEST_ROOT/fail-move"; then
+                    printf 'Lua error: invalid destination\n'
+                else
+                    printf 'ok\n'
+                fi ;;
+            *) printf 'ok\n' ;;
+        esac ;;
     *) printf 'Unexpected legacy command\n'; exit 1 ;;
 esac
 "#,
@@ -135,12 +147,31 @@ fn existing_json_presets_and_recent_layouts_apply_through_lua() {
     assert!(applied.status.success(), "{:?}", applied);
     let lua = session.saved_lua();
     assert!(lua.contains("position = \"-1536x100\", scale = 1.250000, transform = 3"));
-    assert!(session
-        .commands()
-        .contains("workspace = \"2\", monitor = \"DP-1\""));
+    assert!(lua.contains(r#"hl.workspace_rule({ workspace = "1", monitor = "DP-1" })"#));
+    assert!(lua.contains(r#"hl.workspace_rule({ workspace = "2", monitor = "DP-1" })"#));
     let reloaded = session.run(&["--reload"]);
     assert!(reloaded.status.success(), "{:?}", reloaded);
     assert_eq!(session.saved_lua(), lua);
+    for ws in [1, 2] {
+        let guarded = format!(
+            r#"if hl.get_workspace("{ws}") then hl.dispatch(hl.dsp.workspace.move({{ workspace = "{ws}", monitor = "DP-1" }})) end"#
+        );
+        assert_eq!(session.commands().matches(&guarded).count(), 2);
+    }
+
+    let path = presets.join("desk.json");
+    let mut preset: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    preset["monitors"][0]["workspaces"] = json!([1]);
+    fs::write(path, preset.to_string()).unwrap();
+    assert!(session.run(&["--preset", "desk"]).status.success());
+    let updated = session.saved_lua();
+    assert_eq!(updated.matches("hl.workspace_rule(").count(), 1);
+    assert!(!updated.contains(r#"workspace = "2""#));
+
+    fs::write(session.root.join("fail-move"), "").unwrap();
+    let result = session.run(&["--reload"]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("invalid destination"));
 }
 
 #[test]
@@ -156,6 +187,9 @@ fn lua_failure_is_reported_and_does_not_save_a_recent_layout() {
 #[test]
 fn workspace_cli_uses_lua_and_propagates_evaluation_errors() {
     let session = Session::new();
+    let closed = session.run(&["--set-workspace", "2", "DP-1"]);
+    assert!(!closed.status.success());
+    assert!(String::from_utf8_lossy(&closed.stderr).contains("Workspace not found"));
     let result = session.run(&["--set-workspace", "5", "DP-1"]);
     assert!(result.status.success(), "{:?}", result);
     assert!(session.commands().contains(
